@@ -11,7 +11,6 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.Person
 import java.util.UUID
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -88,13 +87,12 @@ class NexbotsMessagingService : FirebaseMessagingService() {
             builder.setContentTitle(caller).setContentText("مكالمة صوتية واردة")
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setTimeoutAfter(ttl.coerceAtMost(70000L))
-            if (Build.VERSION.SDK_INT >= 31) {
-                builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(
-                    Person.Builder().setName(caller).setImportant(true).build(), decline, answer))
-            } else {
-                builder.addAction(R.drawable.ic_stat_nexbots, "رد", answer)
-                    .addAction(R.drawable.ic_stat_nexbots, "رفض", decline)
-            }
+            // Standard high-priority notification actions are compatible with OEMs
+            // that suppress CallStyle notifications from non-Telecom applications.
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText("مكالمة صوتية واردة"))
+                .addAction(R.drawable.ic_stat_nexbots, "رد", answer)
+                .addAction(R.drawable.ic_stat_nexbots, "رفض", decline)
+            // Use the same notification channel, honoring the user's settings.
             mgr.notify("call:$callId", 1, builder.build())
         } else {
             if (isMessage) builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)

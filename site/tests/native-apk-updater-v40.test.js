@@ -31,8 +31,8 @@ test('APK installer requests permission and uses normal Android confirmation ins
  assert.match(kt,/ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
  assert.match(kt,/canRequestPackageInstalls\(\)/);
  assert.match(kt,/Intent\(Intent\.ACTION_VIEW\)/);
- assert.match(gradle,/versionCode = 10/);
- assert.match(gradle,/versionName = "4\.0\.4"/);
+ assert.match(gradle,/versionCode = 11/);
+ assert.match(gradle,/versionName = "2"/);
 });
 
 test('Android requests runtime microphone consent for audio only and only on the official HTTPS site',()=>{
@@ -69,7 +69,7 @@ test('private notifications are checked against the current account and calls ex
 test('native calls offer separate answer and decline actions and verify one-time nonce',()=>{
  const service=read('android/app/src/main/java/dev/nexbots/android/NexbotsMessagingService.kt');
  const kt=read('android/app/src/main/java/dev/nexbots/android/MainActivity.kt');
- assert.match(service,/CallStyle\.forIncomingCall/);
+ assert.match(service,/CATEGORY_CALL/);
  assert.match(service,/actionIntent\("answer"\)/);assert.match(service,/actionIntent\("decline"\)/);
  assert.match(service,/BigTextStyle\(\)\.bigText\(body\)/);
  assert.match(service,/setPublicVersion\(publicNotice\)/);
