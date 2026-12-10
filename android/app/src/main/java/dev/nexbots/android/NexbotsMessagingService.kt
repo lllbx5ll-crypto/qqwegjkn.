@@ -11,6 +11,8 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import java.util.UUID
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -50,21 +52,54 @@ class NexbotsMessagingService : FirebaseMessagingService() {
         if (!isCall) mgr.createNotificationChannel(NotificationChannel(channel, if (isMessage) "الرسائل الخاصة" else "الإعلانات", if (isMessage) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
         val threadId = data["threadId"].orEmpty()
         val destination = if (privatePush && Regex("[A-Za-z0-9_-]{1,80}").matches(threadId)) "/private/t/$threadId" else if (privatePush) "/private" else "/explore"
-        val id = if (isCall) data["callId"].orEmpty().hashCode() else (System.nanoTime() % Int.MAX_VALUE).toInt()
+        val callId = data["callId"].orEmpty()
+        if (isCall && !Regex("[0-9a-fA-F-]{36}").matches(callId)) return
+        val id = (System.nanoTime() % Int.MAX_VALUE).toInt()
         val intent = Intent(this, MainActivity::class.java).putExtra("path", destination)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val title = (data["title"] ?: message.notification?.title ?: "NEXBOTS").take(100)
-        val body = (data["body"] ?: message.notification?.body ?: "لديك إشعار جديد").take(180)
+        val body = (data["body"] ?: message.notification?.body ?: "لديك إشعار جديد").take(400)
+        val publicNotice = NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.ic_stat_nexbots)
+            .setContentTitle("NEXBOTS").setContentText(if (isCall) "مكالمة صوتية واردة" else "لديك إشعار جديد").build()
         val builder = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_nexbots).setContentTitle(title).setContentText(body)
             .setAutoCancel(true).setContentIntent(pending).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotice)
             .setPriority(if (privatePush) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
         if (isCall) {
-            builder.setCategory(NotificationCompat.CATEGORY_CALL)
+            val caller = data["callerName"]?.take(80)?.takeIf { it.isNotBlank() } ?: "عضو NEXBOTS"
+            val expires = data["expiresAt"]?.toLongOrNull() ?: return
+            val nonce = UUID.randomUUID().toString()
+            getSharedPreferences("nexbots_android", MODE_PRIVATE).edit()
+                .putString("call_action_id", callId).putString("call_action_nonce", nonce)
+                .putLong("call_action_expires", expires).apply()
+            fun actionIntent(action: String): PendingIntent {
+                val target = Intent(this, MainActivity::class.java)
+                    .setAction("dev.nexbots.android.CALL_" + action + "_" + callId)
+                    .putExtra("path", destination).putExtra("nx_call_action", action)
+                    .putExtra("nx_call_id", callId).putExtra("nx_call_nonce", nonce)
+                    .putExtra("nx_call_uid", uid).putExtra("nx_call_expires", expires)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                return PendingIntent.getActivity(this, id, target, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+            val answer = actionIntent("answer")
+            val decline = actionIntent("decline")
+            builder.setContentTitle(caller).setContentText("مكالمة صوتية واردة")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setTimeoutAfter(ttl.coerceAtMost(70000L))
-                .addAction(R.drawable.ic_stat_nexbots, "فتح المكالمة والرد", pending)
-        } else if (isMessage) builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
-        mgr.notify(id, builder.build())
+            if (Build.VERSION.SDK_INT >= 31) {
+                builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(
+                    Person.Builder().setName(caller).setImportant(true).build(), decline, answer))
+            } else {
+                builder.addAction(R.drawable.ic_stat_nexbots, "رد", answer)
+                    .addAction(R.drawable.ic_stat_nexbots, "رفض", decline)
+            }
+            mgr.notify("call:$callId", 1, builder.build())
+        } else {
+            if (isMessage) builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            mgr.notify(id, builder.build())
+        }
     }
 }

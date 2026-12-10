@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private var offlineMode = false
     private var renderedWebsite = false
     private var lastPagePath = "/"
+    private var pendingCallAction: JSONObject? = null
     private val connectivity by lazy { getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) {
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity() {
                         "installAppUpdate" -> startAppUpdate(payload)
                         "requestPushToken" -> sendPushToken()
                         "setPushAccount" -> setPushAccount(payload.optString("uid"))
+                        "requestCallAction" -> sendPendingCallAction(payload.optString("uid"))
                     }
                 }
             }
@@ -353,6 +355,7 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         val remembered = getSharedPreferences("nexbots_android", MODE_PRIVATE)
             .getString("last_page_path", "/")
+        captureNotificationCallAction(intent)
         lastPagePath = pathFromIntent(intent) ?: safePath(remembered)
         web.settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT
                                  else WebSettings.LOAD_CACHE_ELSE_NETWORK
@@ -392,6 +395,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val callAction = captureNotificationCallAction(intent)
+        if (callAction && !offlineMode && trustedMicrophoneOrigin(web.url?.let { Uri.parse(it) })) {
+            emit("nexbots-native-resumed", JSONObject())
+            return
+        }
         pathFromIntent(intent)?.let {
             lastPagePath = it
             getSharedPreferences("nexbots_android", MODE_PRIVATE).edit()
@@ -468,18 +476,52 @@ class MainActivity : ComponentActivity() {
         web.evaluateJavascript("window.dispatchEvent(new CustomEvent($safeName,{detail:JSON.parse($safeValue)}));", null)
     }
 
+    // MainActivity is exported for app links. A private random nonce issued by
+    // our messaging service prevents external apps forging answer/decline intents.
+    private fun captureNotificationCallAction(intent: Intent?): Boolean {
+        val action = intent?.getStringExtra("nx_call_action") ?: return false
+        if (action !in setOf("answer", "decline")) return false
+        val callId = intent.getStringExtra("nx_call_id").orEmpty()
+        val nonce = intent.getStringExtra("nx_call_nonce").orEmpty()
+        val uid = intent.getStringExtra("nx_call_uid").orEmpty()
+        val expires = intent.getLongExtra("nx_call_expires", 0L)
+        if (!Regex("[0-9a-fA-F-]{36}").matches(callId) || nonce.isBlank() || expires <= System.currentTimeMillis()) return false
+        val prefs = getSharedPreferences("nexbots_android", MODE_PRIVATE)
+        if (uid.isBlank() || prefs.getString("push_uid", "") != uid ||
+            prefs.getString("call_action_id", "") != callId || prefs.getString("call_action_nonce", "") != nonce ||
+            prefs.getLong("call_action_expires", 0L) != expires) return false
+        prefs.edit().remove("call_action_id").remove("call_action_nonce").remove("call_action_expires").apply()
+        pendingCallAction = JSONObject().put("action", action).put("callId", callId).put("uid", uid).put("expiresAt", expires)
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel("call:$callId", 1)
+        intent.removeExtra("nx_call_action")
+        intent.removeExtra("nx_call_nonce")
+        return true
+    }
+
+    private fun sendPendingCallAction(uid: String) {
+        val data = pendingCallAction ?: return
+        if (data.optLong("expiresAt") <= System.currentTimeMillis()) { pendingCallAction = null; return }
+        if (uid.isBlank() || data.optString("uid") != uid ||
+            getSharedPreferences("nexbots_android", MODE_PRIVATE).getString("push_uid", "") != uid ||
+            !trustedMicrophoneOrigin(web.url?.let { Uri.parse(it) })) return
+        pendingCallAction = null
+        emit("nexbots-native-call-action", data)
+    }
+
     private fun setPushAccount(uid: String) {
         val safe = if (Regex("[A-Za-z0-9_-]{1,128}").matches(uid)) uid else ""
         val prefs = getSharedPreferences("nexbots_android", MODE_PRIVATE)
         if (prefs.getString("push_uid", "") != safe) {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancelAll()
+            pendingCallAction = null
+            prefs.edit().remove("call_action_id").remove("call_action_nonce").remove("call_action_expires").apply()
         }
         prefs.edit().putString("push_uid", safe).apply()
     }
 
     private fun sendPushToken() {
         FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            emit("nexbots-native-push-token", JSONObject().put("token", token).put("deviceId", deviceId).put("delivery", "native-v2"))
+            emit("nexbots-native-push-token", JSONObject().put("token", token).put("deviceId", deviceId).put("delivery", "native-v3"))
         }
     }
 
