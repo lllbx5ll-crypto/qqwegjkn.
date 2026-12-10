@@ -31,14 +31,15 @@ test('APK installer requests permission and uses normal Android confirmation ins
  assert.match(kt,/ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
  assert.match(kt,/canRequestPackageInstalls\(\)/);
  assert.match(kt,/Intent\(Intent\.ACTION_VIEW\)/);
- assert.match(gradle,/versionCode = 7/);
- assert.match(gradle,/versionName = "4\.0\.1"/);
+ assert.match(gradle,/versionCode = 8/);
+ assert.match(gradle,/versionName = "4\.0\.2"/);
 });
 
 test('Android requests runtime microphone consent for audio only and only on the official HTTPS site',()=>{
  const manifest=read('android/app/src/main/AndroidManifest.xml');
  const kt=read('android/app/src/main/java/dev/nexbots/android/MainActivity.kt');
  assert.match(manifest,/android\.permission\.RECORD_AUDIO/);
+ assert.match(manifest,/android\.permission\.MODIFY_AUDIO_SETTINGS/);
  assert.doesNotMatch(manifest,/android\.permission\.CAMERA/);
  assert.match(kt,/override fun onPermissionRequest\(request: PermissionRequest\)/);
  assert.match(kt,/trustedMicrophoneOrigin\(request\.origin\)/);

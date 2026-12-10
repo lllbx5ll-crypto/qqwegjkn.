@@ -10,8 +10,8 @@ android {
         applicationId = "dev.nexbots.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.0.1"
+        versionCode = 8
+        versionName = "4.0.2"
     }
     // A single TEST debug key keeps the Firebase SHA fingerprints stable between builds.
     // Never commit app/debug.keystore; keep it private. Release/Play needs its own key.
