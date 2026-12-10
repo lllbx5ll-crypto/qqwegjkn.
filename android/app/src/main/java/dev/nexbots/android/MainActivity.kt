@@ -33,6 +33,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -142,6 +143,41 @@ class MainActivity : ComponentActivity() {
             callback?.onReceiveValue(uris)
         }
     }
+    // WebRTC microphone access is restricted to the official HTTPS origin.
+    // Keep one outstanding Chromium request; never grant camera or other resources.
+    private var pendingMicrophone: PermissionRequest? = null
+    private var microphonePromptActive = false
+    private fun trustedMicrophoneOrigin(uri: Uri?): Boolean =
+        uri != null && uri.scheme == "https" && uri.host == domain &&
+            (uri.port == -1 || uri.port == 443) && uri.userInfo == null
+
+    private fun canGrantMicrophone(request: PermissionRequest): Boolean =
+        !isFinishing && !isDestroyed && ::web.isInitialized &&
+            trustedMicrophoneOrigin(request.origin) &&
+            trustedMicrophoneOrigin(web.url?.let { Uri.parse(it) }) &&
+            request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+
+    private fun cancelPendingMicrophone() {
+        val request = pendingMicrophone
+        pendingMicrophone = null
+        request?.deny()
+    }
+
+    private val requestMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        microphonePromptActive = false
+        val request = pendingMicrophone
+        pendingMicrophone = null
+        if (request != null) {
+            if (granted && canGrantMicrophone(request) &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                request.deny()
+                if (!granted) showTopMessage("اسمح بالميكروفون من إعدادات التطبيق ثم أعد محاولة المكالمة.")
+            }
+        }
+    }
+
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) Toast.makeText(this, "يمكن تفعيل الإشعارات من إعدادات التطبيق لاحقاً", Toast.LENGTH_LONG).show()
     }
@@ -211,6 +247,10 @@ class MainActivity : ComponentActivity() {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 rememberPath(url)
             }
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                cancelPendingMicrophone()
+                super.onPageStarted(view, url, favicon)
+            }
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 if (Uri.parse(url).host == domain) {
@@ -232,6 +272,27 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                if (!canGrantMicrophone(request) || pendingMicrophone != null || microphonePromptActive) {
+                    request.deny()
+                    return
+                }
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    return
+                }
+                pendingMicrophone = request
+                microphonePromptActive = true
+                try {
+                    requestMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                } catch (_: Exception) {
+                    microphonePromptActive = false
+                    cancelPendingMicrophone()
+                }
+            }
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (pendingMicrophone === request) pendingMicrophone = null
+            }
             override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
                 if (params == null || callback == null) return false
                 uploadResult?.onReceiveValue(null)
@@ -789,6 +850,7 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
     override fun onDestroy() {
+        cancelPendingMicrophone()
         handler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(receiver) } catch (_: Exception) {}
         uploadResult?.onReceiveValue(null); uploadResult = null

@@ -31,6 +31,23 @@ test('APK installer requests permission and uses normal Android confirmation ins
  assert.match(kt,/ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
  assert.match(kt,/canRequestPackageInstalls\(\)/);
  assert.match(kt,/Intent\(Intent\.ACTION_VIEW\)/);
- assert.match(gradle,/versionCode = 6/);
- assert.match(gradle,/versionName = "4\.0\.0"/);
+ assert.match(gradle,/versionCode = 7/);
+ assert.match(gradle,/versionName = "4\.0\.1"/);
+});
+
+test('Android requests runtime microphone consent for audio only and only on the official HTTPS site',()=>{
+ const manifest=read('android/app/src/main/AndroidManifest.xml');
+ const kt=read('android/app/src/main/java/dev/nexbots/android/MainActivity.kt');
+ assert.match(manifest,/android\.permission\.RECORD_AUDIO/);
+ assert.doesNotMatch(manifest,/android\.permission\.CAMERA/);
+ assert.match(kt,/override fun onPermissionRequest\(request: PermissionRequest\)/);
+ assert.match(kt,/trustedMicrophoneOrigin\(request\.origin\)/);
+ assert.match(kt,/trustedMicrophoneOrigin\(web\.url/);
+ assert.match(kt,/uri\.scheme == "https" && uri\.host == domain/);
+ assert.match(kt,/request\.resources\.contentEquals\(arrayOf\(PermissionRequest\.RESOURCE_AUDIO_CAPTURE\)\)/);
+ assert.match(kt,/requestMicrophone\.launch\(Manifest\.permission\.RECORD_AUDIO\)/);
+ assert.match(kt,/request\.grant\(arrayOf\(PermissionRequest\.RESOURCE_AUDIO_CAPTURE\)\)/);
+ assert.doesNotMatch(kt,/request\.grant\(request\.resources\)/);
+ assert.match(kt,/override fun onPermissionRequestCanceled/);
+ assert.match(kt,/override fun onDestroy\(\) \{\s*cancelPendingMicrophone\(\)/);
 });
