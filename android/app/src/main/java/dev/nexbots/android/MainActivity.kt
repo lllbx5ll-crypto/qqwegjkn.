@@ -216,6 +216,7 @@ class MainActivity : ComponentActivity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = false
         }
         WebView.setWebContentsDebuggingEnabled(false)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -232,6 +233,7 @@ class MainActivity : ComponentActivity() {
                         "getAppVersion" -> replyAppVersion(payload)
                         "installAppUpdate" -> startAppUpdate(payload)
                         "requestPushToken" -> sendPushToken()
+                        "setPushAccount" -> setPushAccount(payload.optString("uid"))
                     }
                 }
             }
@@ -466,9 +468,18 @@ class MainActivity : ComponentActivity() {
         web.evaluateJavascript("window.dispatchEvent(new CustomEvent($safeName,{detail:JSON.parse($safeValue)}));", null)
     }
 
+    private fun setPushAccount(uid: String) {
+        val safe = if (Regex("[A-Za-z0-9_-]{1,128}").matches(uid)) uid else ""
+        val prefs = getSharedPreferences("nexbots_android", MODE_PRIVATE)
+        if (prefs.getString("push_uid", "") != safe) {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancelAll()
+        }
+        prefs.edit().putString("push_uid", safe).apply()
+    }
+
     private fun sendPushToken() {
         FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            emit("nexbots-native-push-token", JSONObject().put("token", token).put("deviceId", deviceId))
+            emit("nexbots-native-push-token", JSONObject().put("token", token).put("deviceId", deviceId).put("delivery", "native-v2"))
         }
     }
 
@@ -844,17 +855,28 @@ class MainActivity : ComponentActivity() {
     private fun createNotificationChannels() {
         val service = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         service.createNotificationChannel(NotificationChannel("nexbots_messages", "الرسائل الخاصة", NotificationManager.IMPORTANCE_HIGH).apply { description = "إشعار عند وصول رسالة خاصة" })
+        NexbotsMessagingService.ensureCallChannel(this)
         service.createNotificationChannel(NotificationChannel("nexbots_announcements", "إعلانات NEXBOTS", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "إشعارات إعلانات إدارة المنصة" })
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
+    override fun onResume() {
+        super.onResume()
+        if (::web.isInitialized) {
+            emit("nexbots-native-resumed", JSONObject())
+            sendPushToken()
+        }
+    }
     override fun onDestroy() {
         cancelPendingMicrophone()
         handler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(receiver) } catch (_: Exception) {}
         uploadResult?.onReceiveValue(null); uploadResult = null
         try { connectivity.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
+        web.stopLoading()
+        web.loadUrl("about:blank")
+        root.removeView(web)
         web.destroy()
         super.onDestroy()
     }

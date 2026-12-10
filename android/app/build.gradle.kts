@@ -10,8 +10,8 @@ android {
         applicationId = "dev.nexbots.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "4.0.2"
+        versionCode = 9
+        versionName = "4.0.3"
     }
     // A single TEST debug key keeps the Firebase SHA fingerprints stable between builds.
     // Never commit app/debug.keystore; keep it private. Release/Play needs its own key.
@@ -26,7 +26,13 @@ android {
             }
         }
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

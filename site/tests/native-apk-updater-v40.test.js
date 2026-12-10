@@ -31,8 +31,8 @@ test('APK installer requests permission and uses normal Android confirmation ins
  assert.match(kt,/ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
  assert.match(kt,/canRequestPackageInstalls\(\)/);
  assert.match(kt,/Intent\(Intent\.ACTION_VIEW\)/);
- assert.match(gradle,/versionCode = 8/);
- assert.match(gradle,/versionName = "4\.0\.2"/);
+ assert.match(gradle,/versionCode = 9/);
+ assert.match(gradle,/versionName = "4\.0\.3"/);
 });
 
 test('Android requests runtime microphone consent for audio only and only on the official HTTPS site',()=>{
@@ -51,4 +51,17 @@ test('Android requests runtime microphone consent for audio only and only on the
  assert.doesNotMatch(kt,/request\.grant\(request\.resources\)/);
  assert.match(kt,/override fun onPermissionRequestCanceled/);
  assert.match(kt,/override fun onDestroy\(\) \{\s*cancelPendingMicrophone\(\)/);
+});
+
+test('private notifications are checked against the current account and calls expire',()=>{
+ const service=read('android/app/src/main/java/dev/nexbots/android/NexbotsMessagingService.kt');
+ const kt=read('android/app/src/main/java/dev/nexbots/android/MainActivity.kt');
+ const gradle=read('android/app/build.gradle.kts');
+ assert.match(service,/data\["recipientUid"\] != uid/);
+ assert.match(service,/CATEGORY_CALL/);
+ assert.match(service,/setTimeoutAfter/);
+ assert.match(service,/VISIBILITY_PRIVATE/);
+ assert.match(kt,/"setPushAccount"/);
+ assert.match(kt,/mediaPlaybackRequiresUserGesture = false/);
+ assert.match(gradle,/isMinifyEnabled = true/);
 });
