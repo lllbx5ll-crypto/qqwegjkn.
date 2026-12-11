@@ -26,6 +26,12 @@
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/project/"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/c/"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/g/"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/private"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/games"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/help"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/account"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/channels"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/calls"/>
             </intent-filter>
         </activity>
         <provider
