@@ -304,7 +304,7 @@ class MainActivity : FragmentActivity() {
         web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
-            userAgentString = userAgentString + " NEXBOTSNative/" + BuildConfig.VERSION_CODE
+            userAgentString = userAgentString + " NEXBOTSNative/" + installedVersionCode()
             domStorageEnabled = true
             databaseEnabled = true
             allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
