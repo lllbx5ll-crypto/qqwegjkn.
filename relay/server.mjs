@@ -16,11 +16,15 @@ const server=http.createServer(async(req,res)=>{
  if(path==='/'||path==='/download'){
   let release;try{const r=await fetch(base+'/api/app-release/latest',{redirect:'error',signal:AbortSignal.timeout(10000)});if(r.ok)release=await r.json()}catch{}
   res.writeHead(200,{...headers,'content-type':'text/html; charset=utf-8'});
-  const title=release?.available?'الإصدار '+esc(release.versionName):'الإصدار الرسمي غير متاح مؤقتًا';
-  return res.end(req.method==='HEAD'?undefined:'<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXBOTS | التحميل الرسمي</title><style>body{font:17px system-ui;background:#10110f;color:#f4e6c8;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:420px;text-align:center;padding:35px}h1{color:#e5ba68;font-size:42px}a{display:block;background:#d4aa58;color:#111;padding:18px;border-radius:12px;text-decoration:none;font-weight:bold}p{line-height:1.8}</style><main><h1>NEXBOTS</h1><p>عالمك للتواصل والترفيه</p><p>'+title+'</p>'+(release?.available?'<a href="/apk">تحميل التطبيق للأندرويد</a>':'<p>يرجى المحاولة مرة أخرى.</p>')+'<p>صفحة التحميل الاحتياطية الرسمية.</p></main></html>');
+  const ready=release?.available===true&&Number(release.versionCode)>=19;
+  const title=ready?'الإصدار '+esc(release.versionName):'الإصدار الرسمي غير متاح مؤقتًا';
+  return res.end(req.method==='HEAD'?undefined:'<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXBOTS | التحميل الرسمي</title><style>body{font:17px system-ui;background:#10110f;color:#f4e6c8;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:420px;text-align:center;padding:35px}h1{color:#e5ba68;font-size:42px}a{display:block;background:#d4aa58;color:#111;padding:18px;border-radius:12px;text-decoration:none;font-weight:bold}p{line-height:1.8}</style><main><h1>NEXBOTS</h1><p>عالمك للتواصل والترفيه</p><p>'+title+'</p>'+(ready?'<a href="/apk">تحميل التطبيق للأندرويد</a>':'<p>يرجى المحاولة مرة أخرى.</p>')+'<p>صفحة التحميل الاحتياطية الرسمية.</p></main></html>');
  }
  if(path==='/apk'){
   try{
+   const meta=await fetch(base+'/api/app-release/latest',{redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!meta.ok){res.writeHead(503,headers);return res.end('Download unavailable')}
+   const latest=await meta.json();if(latest.available!==true||Number(latest.versionCode)<19){res.writeHead(503,headers);return res.end('New release is not published yet')}
    const h={};if(/^bytes=\d*-\d*$/.test(req.headers.range||''))h.Range=req.headers.range;
    const r=await fetch(base+'/api/app-release/apk',{method:req.method,headers:h,redirect:'error',signal:AbortSignal.timeout(120000)});
    const out={...headers,'content-type':'application/vnd.android.package-archive','content-disposition':'attachment; filename="NEXBOTS.apk"'};
