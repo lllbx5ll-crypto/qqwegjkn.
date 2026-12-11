@@ -36,6 +36,8 @@ for density,size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhd
 assert any(p.endswith('.js') for p in seen)
 assert any(p.endswith('.css') for p in seen)
 assert b'help-tickets' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Production help UI not deployed yet'
-assert b'/report-problem' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Build 17 website is not deployed yet'
+assert b'/report-problem' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Support UI unavailable'
+assert b'nx-channel-verify-entry' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Build 18 channel verification UI not deployed yet'
+assert b'nx-update-premium' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Mandatory update UI not deployed yet'
 assert b'#090a09' in (root/'offline.html').read_bytes().lower(), 'Legacy offline fallback'
 print('Bundled',len(seen),'versioned UI assets; new app icon rendered.')
