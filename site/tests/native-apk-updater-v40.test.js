@@ -31,7 +31,7 @@ test('APK installer requests permission and uses normal Android confirmation ins
  assert.match(kt,/ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
  assert.match(kt,/canRequestPackageInstalls\(\)/);
  assert.match(kt,/Intent\(Intent\.ACTION_VIEW\)/);
- assert.match(gradle,/versionCode = 11/);
+ assert.ok(Number(gradle.match(/versionCode\s*=\s*(\d+)/)?.[1])>=12,'Android build must support new links');
  assert.match(gradle,/versionName = "2"/);
 });
 
@@ -77,4 +77,10 @@ test('native calls offer separate answer and decline actions and verify one-time
  assert.match(kt,/remove\("call_action_nonce"\)/);
  assert.match(kt,/"requestCallAction"/);assert.match(kt,/"nexbots-native-call-action"/);
  assert.match(kt,/"native-v3"/);
+});
+
+test('verified channel and group voice links remain on the official origin',()=>{
+ const manifest=read('android/app/src/main/AndroidManifest.xml');const kt=read('android/app/src/main/java/dev/nexbots/android/MainActivity.kt');
+ for(const path of ['/c/','/g/'])assert.ok(manifest.includes('android:pathPrefix="'+path+'"'));
+ assert.ok(kt.includes('Regex("/(?:c|g)/[a-f0-9]{12}")'));assert.match(kt,/url\.host != domain/);assert.match(kt,/url\.scheme != "https"/);
 });

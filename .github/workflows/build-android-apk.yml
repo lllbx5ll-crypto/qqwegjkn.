@@ -7,11 +7,13 @@ on:
     branches: [main]
     paths:
       - 'android/**'
+      - 'site/tests/native-apk-updater-v40.test.js'
       - '.github/workflows/build-android-apk.yml'
   push:
     branches: [main, master]
     paths:
       - 'android/**'
+      - 'site/tests/native-apk-updater-v40.test.js'
       - '.github/workflows/build-android-apk.yml'
 
 permissions:
