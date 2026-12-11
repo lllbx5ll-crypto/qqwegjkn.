@@ -333,7 +333,7 @@ class MainActivity : FragmentActivity() {
                         "downloadProject" -> startDownload(payload)
                         "openDownload" -> openDownload(payload.optString("requestId"))
                         "getAppVersion" -> replyAppVersion(payload)
-                        "installAppUpdate" -> { appUpdateEvent(payload.optString("requestId").take(96), "error", error = "نزّل التحديث من صفحة NEXBOTS الرسمية أو Google Play"); openExternal(base + "/") }
+                        "installAppUpdate" -> { appUpdateEvent(payload.optString("requestId").take(96), "error", error = "نزّل التحديث من صفحة NEXBOTS الرسمية أو Google Play"); openExternal(base + "/download") }
                         "requestPushToken" -> sendPushToken()
                         "setPushAccount" -> setPushAccount(payload.optString("uid"))
                         "requestCallAction" -> sendPendingCallAction(payload.optString("uid"))
@@ -352,7 +352,7 @@ class MainActivity : FragmentActivity() {
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
-                if (uri.scheme == "https" && uri.host == domain) return false
+                if (uri.scheme == "https" && uri.host == domain && !((uri.path ?: "").let { it == "/download" || it.startsWith("/download/") })) return false
                 if (request.isForMainFrame) openExternal(uri.toString())
                 return true
             }
@@ -498,9 +498,9 @@ class MainActivity : FragmentActivity() {
     private fun safePath(path: String?): String {
         if (path.isNullOrBlank() || path.length > 320 || path.contains("//") || path.contains("..")) return "/"
         val fixed = setOf("/", "/explore", "/plans", "/support", "/verification",
-            "/account", "/chat", "/private", "/upload", "/admin", "/games", "/calls", "/channels", "/settings", "/help")
+            "/account", "/chat", "/private", "/admin", "/games", "/calls", "/channels", "/settings", "/help", "/report-problem")
         if (path in fixed) return path
-        if (Regex("/(?:u|project)/[A-Za-z0-9_-]{1,128}").matches(path) ||
+        if (Regex("/u/[A-Za-z0-9_-]{1,128}").matches(path) ||
             Regex("/private/t/[A-Za-z0-9_-]{1,80}").matches(path) ||
             Regex("/(?:c|g)/[a-f0-9]{12}").matches(path)) return path
         return "/"
@@ -512,6 +512,10 @@ class MainActivity : FragmentActivity() {
             val url = intent.data ?: return null
             if (url.scheme != "https" || url.host != domain || url.port !in listOf(-1,443)) return null
             val path = safePath(url.encodedPath ?: "/")
+            if(path=="/private"){
+                val to=url.getQueryParameter("to")?.takeIf{Regex("[A-Za-z0-9_-]{1,128}").matches(it)}
+                if(to!=null)return "/private?to="+to
+            }
             if(path=="/games"){
                 val invite=url.getQueryParameter("invite")?.takeIf{Regex("[0-9a-fA-F-]{36}").matches(it)}
                 if(invite!=null)return "/games?invite="+invite
@@ -975,7 +979,7 @@ class MainActivity : FragmentActivity() {
         if (url.scheme != "https" || url.host != domain || url.port != -1) return
         val path = url.encodedPath ?: return
         if (path != safePath(path) ||
-            !(path.startsWith("/u/") || path.startsWith("/project/"))) return
+            !path.startsWith("/u/")) return
         val title = payload.optString("title").take(90).ifBlank { "NEXBOTS" }
         try {
             val send = Intent(Intent.ACTION_SEND).apply {
@@ -994,7 +998,12 @@ class MainActivity : FragmentActivity() {
             val uri = Uri.parse(link)
             val scheme = uri.scheme?.lowercase() ?: return
             if (scheme !in setOf("https", "http", "mailto", "tel", "whatsapp", "tg")) return
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            if (scheme == "https" || scheme == "http") {
+                // Resolve only browser activities, not an app claiming the target URL.
+                intent.selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            }
+            startActivity(intent)
         } catch (_: Exception) {
             showTopMessage("تعذّر فتح الرابط. تحقق من توفر التطبيق المطلوب.")
         }
