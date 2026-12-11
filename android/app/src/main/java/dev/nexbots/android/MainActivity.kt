@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (::web.isInitialized && !isNetworkAvailable()) {
                     // Keep the last actual screen in memory; no offline page replacement.
-                    web.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    web.settings.cacheMode = WebSettings.LOAD_DEFAULT
                 }
             }
         }
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                 runOnUiThread {
                     if (::web.isInitialized) web.settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    forceBundledShell = false
+                    // Keep the loaded shell coherent on reconnect; JS handles synchronization.
                     if (::web.isInitialized && offlineMode) {
                         offlineMode = false
                         web.loadUrl(base + lastPagePath)
@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
         web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
+            userAgentString = userAgentString + " NEXBOTSNative/14"
             domStorageEnabled = true
             databaseEnabled = true
             allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
@@ -249,7 +250,7 @@ class MainActivity : ComponentActivity() {
                         "downloadProject" -> startDownload(payload)
                         "openDownload" -> openDownload(payload.optString("requestId"))
                         "getAppVersion" -> replyAppVersion(payload)
-                        "installAppUpdate" -> startAppUpdate(payload)
+                        "installAppUpdate" -> { appUpdateEvent(payload.optString("requestId").take(96), "error", error = "نزّل التحديث من صفحة NEXBOTS الرسمية أو Google Play"); openExternal(base + "/") }
                         "requestPushToken" -> sendPushToken()
                         "setPushAccount" -> setPushAccount(payload.optString("uid"))
                         "requestCallAction" -> sendPendingCallAction(payload.optString("uid"))
@@ -395,9 +396,8 @@ class MainActivity : ComponentActivity() {
         showWelcome()
         captureNotificationCallAction(intent)
         lastPagePath = pathFromIntent(intent) ?: "/private"
-        forceBundledShell = !isNetworkAvailable()
-        web.settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT
-                                 else WebSettings.LOAD_CACHE_ELSE_NETWORK
+        forceBundledShell = true
+        web.settings.cacheMode = WebSettings.LOAD_DEFAULT
         // Prefer the real cached app shell on cold offline launches.
         web.loadUrl(base + lastPagePath)
         try { connectivity.registerDefaultNetworkCallback(networkCallback) } catch (_: Exception) { /* WebView error handling is the fallback. */ }
@@ -405,7 +405,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            handler.postDelayed({ if (!isFinishing && !isDestroyed) requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }, 3400)
         }
         FirebaseMessaging.getInstance().subscribeToTopic("nexbots_announcements")
     }
@@ -485,7 +485,7 @@ class MainActivity : ComponentActivity() {
         val title = TextView(this).apply { text = "NEXBOTS"; textSize = 30f; letterSpacing = .12f; gravity = Gravity.CENTER; setTextColor(Color.rgb(225,190,119)); setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD); setPadding(0,dp(20),0,0) }
         panel.addView(title)
         panel.addView(TextView(this).apply { text = "THE NEXT GENERATION"; textSize = 11f; letterSpacing = .2f; setTextColor(Color.rgb(177,166,143)); gravity = Gravity.CENTER; setPadding(0,dp(8),0,0) })
-        root.addView(panel, FrameLayout.LayoutParams(-1,-1)); splash = panel
+        root.addView(panel, FrameLayout.LayoutParams(-1,-1)); splash = panel; panel.bringToFront()
         handler.postDelayed({ if(splash === panel) { root.removeView(panel); splash = null } },3000)
     }
     private fun showOffline() {

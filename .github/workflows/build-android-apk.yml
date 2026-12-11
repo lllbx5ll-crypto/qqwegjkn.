@@ -9,7 +9,23 @@ on:
 permissions:
   contents: read
 jobs:
+  remove-exposed-signing-backup:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Remove previously exposed signing artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api repos/${{ github.repository }}/actions/artifacts/16480692978 --silent; then
+            gh api --method DELETE repos/${{ github.repository }}/actions/artifacts/16480692978
+          else
+            echo 'Artifact is absent or inaccessible; verify separately.'
+          fi
   android-apk:
+    needs: remove-exposed-signing-backup
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -30,7 +46,7 @@ jobs:
         run: |
           python3 -m pip install --quiet cairosvg
           python3 bundle-shell.py
-      - name: Prepare release signing
+      - name: Configure signing without exporting private key
         env:
           FIREBASE_ANDROID_JSON_B64: ${{ secrets.FIREBASE_ANDROID_JSON_B64 }}
           RELEASE_KEY_B64: ${{ secrets.NEXBOTS_RELEASE_KEYSTORE_B64 }}
@@ -43,35 +59,21 @@ jobs:
           else
             cp firebase-client-config.json app/google-services.json
           fi
-          KEY="$RUNNER_TEMP/nexbots-release.p12"
           if [[ -n "$RELEASE_KEY_B64" && -n "$RELEASE_PASSWORD" ]]; then
+            KEY="$RUNNER_TEMP/nexbots-release.p12"
+            umask 077
             printf '%s' "$RELEASE_KEY_B64" | base64 --decode > "$KEY"
-            PW="$RELEASE_PASSWORD"
+            echo "NX_SIGNING_PATH=$KEY" >> "$GITHUB_ENV"
+            echo "NX_SIGNING_PASSWORD=$RELEASE_PASSWORD" >> "$GITHUB_ENV"
+            echo "NX_SIGNED=true" >> "$GITHUB_ENV"
           else
-            # Only this initial release may bootstrap a new production key.
-            grep -q 'versionCode = 13' app/build.gradle.kts
-            PW="$(openssl rand -hex 24)"
-            echo "::add-mask::$PW"
-            keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass "$PW" -keypass "$PW" -alias nexbots -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=NEXBOTS, O=NEXBOTS" -noprompt
-            mkdir -p "$RUNNER_TEMP/nexbots-signing-backup"
-            cp "$KEY" "$RUNNER_TEMP/nexbots-signing-backup/nexbots-release.p12"
-            printf '%s' "$PW" > "$RUNNER_TEMP/nexbots-signing-backup/password.txt"
-            chmod -R go-rwx "$RUNNER_TEMP/nexbots-signing-backup"
+            echo "::warning::Release signing secrets absent. Compile-only validation; no installable APK will be published."
+            echo "NX_SIGNED=false" >> "$GITHUB_ENV"
           fi
-          chmod 600 "$KEY"
-          echo "::add-mask::$PW"
-          echo "NX_SIGNING_PATH=$KEY" >> "$GITHUB_ENV"
-          echo "NX_SIGNING_PASSWORD=$PW" >> "$GITHUB_ENV"
-      - name: Preserve initial release key (private owner backup)
-        uses: actions/upload-artifact@v4
-        with:
-          name: PRIVATE-NEXBOTS-SIGNING-BACKUP
-          path: ${{ runner.temp }}/nexbots-signing-backup/
-          if-no-files-found: ignore
-          retention-days: 30
-      - name: Build hardened release APK
-        run: gradle --no-daemon --stacktrace assembleRelease
+      - name: Compile release
+        run: gradle --no-daemon --stacktrace assembleRelease bundleRelease
       - name: Verify signed APK
+        if: env.NX_SIGNED == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -80,12 +82,17 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           mkdir -p release
           cp "$APK" release/NEXBOTS-v2.apk
+          cp app/build/outputs/bundle/release/app-release.aab release/NEXBOTS-v2.aab
           sha256sum release/NEXBOTS-v2.apk > release/SHA256.txt
           "$APKSIGNER" verify --print-certs "$APK" > release/SIGNING.txt
-      - name: Upload release APK
+      - name: Upload signed release only
+        if: env.NX_SIGNED == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: NEXBOTS-v2-Release
           path: android/release/
           if-no-files-found: error
           retention-days: 30
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nexbots-release.p12"

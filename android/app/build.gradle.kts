@@ -10,7 +10,7 @@ android {
         applicationId = "dev.nexbots.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
+        versionCode = 14
         versionName = "2"
     }
     // A single TEST debug key keeps the Firebase SHA fingerprints stable between builds.
@@ -37,7 +37,7 @@ android {
     }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("production")
+            if (!System.getenv("NX_SIGNING_PATH").isNullOrBlank()) signingConfig = signingConfigs.getByName("production")
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true

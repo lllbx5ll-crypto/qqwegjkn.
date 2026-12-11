@@ -32,4 +32,9 @@ for density,size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhd
     folder=pathlib.Path('app/src/main/res/mipmap-'+density);folder.mkdir(exist_ok=True)
     for name in ['ic_launcher.png','ic_launcher_round.png']:
         cairosvg.svg2png(bytestring=logo,write_to=str(folder/name),output_width=size,output_height=size)
+# Fail rather than ship a legacy or incomplete shell.
+assert any(p.endswith('.js') for p in seen)
+assert any(p.endswith('.css') for p in seen)
+assert b'NEXBOTSNative/' in b''.join(p.read_bytes() for p in root.rglob('*.js')), 'Native-aware production UI not deployed yet'
+assert b'#090a09' in (root/'offline.html').read_bytes().lower(), 'Legacy offline fallback'
 print('Bundled',len(seen),'versioned UI assets; new app icon rendered.')
