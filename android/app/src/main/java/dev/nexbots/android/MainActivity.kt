@@ -187,9 +187,11 @@ class MainActivity : FragmentActivity() {
                 runOnUiThread {
                     if (::web.isInitialized) web.settings.cacheMode = WebSettings.LOAD_DEFAULT
                     // Keep the loaded shell coherent on reconnect; JS handles synchronization.
-                    if (::web.isInitialized && offlineMode) {
+                    if (::web.isInitialized && (offlineMode || forceBundledShell) && isNetworkAvailable()) {
                         offlineMode = false
-                        web.loadUrl(base + lastPagePath)
+                        forceBundledShell = false
+                        web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                        web.loadUrl(base + safePath(lastPagePath))
                     }
                 }
             }
@@ -302,7 +304,7 @@ class MainActivity : FragmentActivity() {
         web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
-            userAgentString = userAgentString + " NEXBOTSNative/16"
+            userAgentString = userAgentString + " NEXBOTSNative/" + BuildConfig.VERSION_CODE
             domStorageEnabled = true
             databaseEnabled = true
             allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
@@ -367,7 +369,7 @@ class MainActivity : FragmentActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 if (Uri.parse(url).host == domain) {
-                    offlineMode = false
+                    offlineMode = forceBundledShell || !isNetworkAvailable()
                     renderedWebsite = true
                     rememberPath(url)
                     sendPushToken()
@@ -379,9 +381,11 @@ class MainActivity : FragmentActivity() {
                         showTopMessage("تعذّر تأمين الاتصال بالخادم. حاول مجددًا لاحقًا.")
                     } else if (!forceBundledShell && !isNetworkAvailable()) {
                         forceBundledShell = true
+                        offlineMode = true
                         view.post { view.loadUrl(base + safePath(lastPagePath)) }
                     } else if (!renderedWebsite && !forceBundledShell) {
                         forceBundledShell = true
+                        offlineMode = true
                         view.post { view.loadUrl(base + "/private") }
                     }
                 }
@@ -480,9 +484,10 @@ class MainActivity : FragmentActivity() {
         coverLocked()
         captureNotificationCallAction(intent)
         lastPagePath = pathFromIntent(intent) ?: "/private"
-        forceBundledShell = true
-        web.settings.cacheMode = WebSettings.LOAD_DEFAULT
-        // Prefer the real cached app shell on cold offline launches.
+        forceBundledShell = !isNetworkAvailable()
+        offlineMode = forceBundledShell
+        web.settings.cacheMode = if (forceBundledShell) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_NO_CACHE
+        // Online launches fetch the current website; packaged shell is offline fallback only.
         web.loadUrl(base + lastPagePath)
         try { connectivity.registerDefaultNetworkCallback(networkCallback) } catch (_: Exception) { /* WebView error handling is the fallback. */ }
         @Suppress("DEPRECATION")
@@ -1065,6 +1070,12 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         if(lockOverlay!=null)handler.postDelayed({unlockDevice()},350)
         if (::web.isInitialized) {
+            if (forceBundledShell && isNetworkAvailable()) {
+                forceBundledShell = false
+                offlineMode = false
+                web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                web.loadUrl(base + safePath(lastPagePath))
+            }
             emit("nexbots-native-resumed", JSONObject())
             sendPushToken()
         }
