@@ -25,6 +25,8 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/u/"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/project/"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/c/"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/g/"/>
             </intent-filter>
         </activity>
         <provider

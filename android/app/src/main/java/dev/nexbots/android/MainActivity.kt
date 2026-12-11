@@ -375,10 +375,11 @@ class MainActivity : ComponentActivity() {
     private fun safePath(path: String?): String {
         if (path.isNullOrBlank() || path.length > 320 || path.contains("//") || path.contains("..")) return "/"
         val fixed = setOf("/", "/explore", "/plans", "/support", "/verification",
-            "/account", "/chat", "/private", "/upload", "/admin")
+            "/account", "/chat", "/private", "/upload", "/admin", "/games", "/calls", "/channels", "/settings")
         if (path in fixed) return path
         if (Regex("/(?:u|project)/[A-Za-z0-9_-]{1,128}").matches(path) ||
-            Regex("/private/t/[A-Za-z0-9_-]{1,80}").matches(path)) return path
+            Regex("/private/t/[A-Za-z0-9_-]{1,80}").matches(path) ||
+            Regex("/(?:c|g)/[a-f0-9]{12}").matches(path)) return path
         return "/"
     }
 
