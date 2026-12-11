@@ -302,7 +302,7 @@ class MainActivity : FragmentActivity() {
         web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
-            userAgentString = userAgentString + " NEXBOTSNative/15"
+            userAgentString = userAgentString + " NEXBOTSNative/16"
             domStorageEnabled = true
             databaseEnabled = true
             allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
@@ -498,7 +498,7 @@ class MainActivity : FragmentActivity() {
     private fun safePath(path: String?): String {
         if (path.isNullOrBlank() || path.length > 320 || path.contains("//") || path.contains("..")) return "/"
         val fixed = setOf("/", "/explore", "/plans", "/support", "/verification",
-            "/account", "/chat", "/private", "/upload", "/admin", "/games", "/calls", "/channels", "/settings")
+            "/account", "/chat", "/private", "/upload", "/admin", "/games", "/calls", "/channels", "/settings", "/help")
         if (path in fixed) return path
         if (Regex("/(?:u|project)/[A-Za-z0-9_-]{1,128}").matches(path) ||
             Regex("/private/t/[A-Za-z0-9_-]{1,80}").matches(path) ||
@@ -510,8 +510,16 @@ class MainActivity : FragmentActivity() {
         if (intent == null) return null
         if (intent.action == Intent.ACTION_VIEW) {
             val url = intent.data ?: return null
-            if (url.scheme != "https" || url.host != domain || url.port != -1) return null
-            return safePath(url.encodedPath ?: "/")
+            if (url.scheme != "https" || url.host != domain || url.port !in listOf(-1,443)) return null
+            val path = safePath(url.encodedPath ?: "/")
+            if(path=="/games"){
+                val invite=url.getQueryParameter("invite")?.takeIf{Regex("[0-9a-fA-F-]{36}").matches(it)}
+                if(invite!=null)return "/games?invite="+invite
+                val arcade=url.getQueryParameter("arcadeInvite")?.takeIf{Regex("[0-9a-fA-F-]{36}").matches(it)}
+                val game=url.getQueryParameter("arcadeGame")?.takeIf{it in listOf("soccer","fighter","shooter","racer")}
+                if(arcade!=null&&game!=null)return "/games?arcadeGame="+game+"&arcadeInvite="+arcade
+            }
+            return path
         }
         return intent.getStringExtra("path")?.let(::safePath)
     }

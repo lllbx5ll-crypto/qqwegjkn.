@@ -106,7 +106,7 @@ jobs:
         if: env.NX_SIGNED != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: NEXBOTS-build15-unsigned-owner-signing
+          name: NEXBOTS-build16-unsigned-owner-signing
           path: android/owner-signing/
           retention-days: 7
       - name: Remove temporary signing material
