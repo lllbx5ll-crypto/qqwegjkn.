@@ -46,7 +46,12 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricPrompt
+import androidx.biometric.BiometricManager
+import android.app.KeyguardManager
+import android.media.RingtoneManager
+import android.widget.Button
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
@@ -70,7 +75,7 @@ import java.util.UUID
  * Only HTTPS nexbots.pages.dev can call the native bridge. Never load unknown
  * origins in our WebView, never expose account tokens to external applications.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val base = "https://nexbots.pages.dev"
     private val domain = "nexbots.pages.dev"
     private lateinit var web: WebView
@@ -81,6 +86,81 @@ class MainActivity : ComponentActivity() {
     private var lastPagePath = "/private"
     @Volatile private var forceBundledShell = false
     private var splash: LinearLayout? = null
+    private val devicePrefs by lazy { getSharedPreferences("nexbots_device", MODE_PRIVATE) }
+    private var lockOverlay: LinearLayout? = null
+    private var authenticating = false
+    private var chosenSoundKind = "message"
+    private var credentialCallback: ((Boolean)->Unit)? = null
+    private val credentialLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val cb=credentialCallback;credentialCallback=null;authenticating=false;cb?.invoke(result.resultCode==RESULT_OK)
+    }
+    private val soundPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if(result.resultCode==RESULT_OK){
+            @Suppress("DEPRECATION")
+            val uri=result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            devicePrefs.edit().putString(chosenSoundKind+"_sound",uri?.toString()?:"").apply()
+        }
+        devicePreferences()
+    }
+    private fun devicePreferences(error:String=""){
+        val result=JSONObject().put("lock",devicePrefs.getBoolean("lock",false)).put("error",error)
+        for(kind in listOf("message","call")){
+            val key=kind+"_sound";val raw=devicePrefs.getString(key,null)
+            val title=if(raw==null) "صوت النظام" else if(raw.isBlank()) "صامت" else try{RingtoneManager.getRingtone(this,Uri.parse(raw))?.getTitle(this)?:"نغمة مخصصة"}catch(_:Exception){"نغمة مخصصة"}
+            result.put(kind+"Title",title)
+        }
+        emit("nx-device-preferences",result)
+    }
+    private fun pickDeviceSound(kind:String){
+        if(kind !in listOf("message","call"))return
+        chosenSoundKind=kind
+        val type=if(kind=="call")RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION
+        val raw=devicePrefs.getString(kind+"_sound",null)
+        val current=if(raw==null)RingtoneManager.getDefaultUri(type) else if(raw.isBlank())null else Uri.parse(raw)
+        try{soundPicker.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,type).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,true).putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,current))}
+        catch(_:Exception){devicePreferences("لا تتوفر مكتبة النغمات على هذا الجهاز")}
+    }
+    private fun verifyDevice(done:(Boolean)->Unit){
+        if(authenticating)return
+        val km=getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if(!km.isDeviceSecure){done(false);return}
+        authenticating=true
+        if(Build.VERSION.SDK_INT>=30){
+            val prompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback(){
+                override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){authenticating=false;done(true)}
+                override fun onAuthenticationError(code:Int,message:CharSequence){authenticating=false;done(false)}
+            })
+            try{prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("NEXBOTS").setSubtitle("تأكيد هويتك").setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL).build())}
+            catch(_:Exception){authenticating=false;done(false)}
+        }else{
+            @Suppress("DEPRECATION")
+            val intent=km.createConfirmDeviceCredentialIntent("NEXBOTS","تأكيد هويتك")
+            if(intent==null){authenticating=false;done(false);return}
+            credentialCallback=done
+            try{credentialLauncher.launch(intent)}catch(_:Exception){credentialCallback=null;authenticating=false;done(false)}
+        }
+    }
+    private fun setDeviceLock(enabled:Boolean){
+        verifyDevice{ok->if(ok){devicePrefs.edit().putBoolean("lock",enabled).apply();devicePreferences()}else devicePreferences("لم يكتمل التحقق من الهوية. تأكد من ضبط قفل الهاتف.")}
+    }
+    private fun coverLocked(){
+        if(!::root.isInitialized||!devicePrefs.getBoolean("lock",false)||lockOverlay!=null)return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setBackgroundColor(Color.rgb(9,10,9));isClickable=true;isFocusable=true}
+        panel.addView(ImageView(this).apply{setImageResource(R.mipmap.ic_launcher)},LinearLayout.LayoutParams(dp(96),dp(96)))
+        panel.addView(TextView(this).apply{text="NEXBOTS";textSize=29f;gravity=Gravity.CENTER;setTextColor(Color.rgb(220,185,111));setPadding(0,dp(18),0,dp(18))})
+        panel.addView(Button(this).apply{text="فتح التطبيق";setOnClickListener{unlockDevice()}})
+        root.addView(panel,FrameLayout.LayoutParams(-1,-1));lockOverlay=panel
+        web.importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    private fun unlockDevice(){
+        if(lockOverlay==null)return
+        verifyDevice{ok->if(ok){lockOverlay?.let{root.removeView(it)};lockOverlay=null;web.importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)}}
+    }
+    override fun onStop(){
+        super.onStop()
+        if(!authenticating)coverLocked()
+    }
     private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val cb = uploadResult; uploadResult = null
         if (uri != null) { try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
@@ -222,7 +302,7 @@ class MainActivity : ComponentActivity() {
         web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
-            userAgentString = userAgentString + " NEXBOTSNative/14"
+            userAgentString = userAgentString + " NEXBOTSNative/15"
             domStorageEnabled = true
             databaseEnabled = true
             allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
@@ -244,6 +324,9 @@ class MainActivity : ComponentActivity() {
                 val payload = try { JSONObject(msg.data ?: "") } catch (_: Exception) { return@addWebMessageListener }
                 runOnUiThread {
                     when (payload.optString("action")) {
+                        "getDevicePreferences" -> devicePreferences()
+                        "pickDeviceSound" -> pickDeviceSound(payload.optString("kind"))
+                        "setDeviceLock" -> setDeviceLock(payload.optBoolean("enabled"))
                         "googleSignIn" -> payload.optString("requestId").take(96).takeIf { it.isNotEmpty() }?.let { googleSignIn(it) }
                         "openExternal" -> openExternal(payload.optString("url"))
                         "shareLink" -> shareNativeLink(payload)
@@ -394,6 +477,7 @@ class MainActivity : ComponentActivity() {
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
         showWelcome()
+        coverLocked()
         captureNotificationCallAction(intent)
         lastPagePath = pathFromIntent(intent) ?: "/private"
         forceBundledShell = true
@@ -962,6 +1046,7 @@ class MainActivity : ComponentActivity() {
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
     override fun onResume() {
         super.onResume()
+        if(lockOverlay!=null)handler.postDelayed({unlockDevice()},350)
         if (::web.isInitialized) {
             emit("nexbots-native-resumed", JSONObject())
             sendPushToken()

@@ -20,6 +20,21 @@ import com.google.firebase.messaging.RemoteMessage
  * before displaying. Never start the microphone or answer without a user tap. */
 class NexbotsMessagingService : FirebaseMessagingService() {
     companion object {
+        fun soundChannel(context: Context, kind:String):String {
+            val call=kind=="call"
+            val prefs=context.getSharedPreferences("nexbots_device",Context.MODE_PRIVATE)
+            val raw=prefs.getString(kind+"_sound",null)
+            val id="nexbots_"+(if(call)"calls" else "messages")+"_v2_"+(raw?:"default").hashCode().toUInt().toString(16)
+            val type=if(call)RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION
+            val uri=if(raw==null)RingtoneManager.getDefaultUri(type) else if(raw.isBlank())null else android.net.Uri.parse(raw)
+            val mgr=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel=NotificationChannel(id,if(call)"المكالمات الواردة" else "الرسائل الخاصة",NotificationManager.IMPORTANCE_HIGH)
+            channel.enableVibration(true)
+            channel.setSound(uri,AudioAttributes.Builder().setUsage(if(call)AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION).build())
+            channel.lockscreenVisibility=android.app.Notification.VISIBILITY_PRIVATE
+            mgr.createNotificationChannel(channel)
+            return id
+        }
         fun ensureCallChannel(context: Context) {
             val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel("nexbots_calls", "المكالمات الواردة", NotificationManager.IMPORTANCE_HIGH)
@@ -45,10 +60,10 @@ class NexbotsMessagingService : FirebaseMessagingService() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val ttl = if (isCall) (data["expiresAt"]?.toLongOrNull() ?: return) - System.currentTimeMillis() else 0L
         if (isCall && ttl <= 0) return
-        val channel = when { isCall -> "nexbots_calls"; isMessage -> "nexbots_messages"; else -> "nexbots_announcements" }
+        val channel = when { isCall -> soundChannel(this,"call"); isMessage -> soundChannel(this,"message"); else -> "nexbots_announcements" }
         val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         ensureCallChannel(this)
-        if (!isCall) mgr.createNotificationChannel(NotificationChannel(channel, if (isMessage) "الرسائل الخاصة" else "الإعلانات", if (isMessage) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
+        if (!isCall && !isMessage) mgr.createNotificationChannel(NotificationChannel(channel, if (isMessage) "الرسائل الخاصة" else "الإعلانات", if (isMessage) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
         val threadId = data["threadId"].orEmpty()
         val destination = if (privatePush && Regex("[A-Za-z0-9_-]{1,80}").matches(threadId)) "/private/t/$threadId" else if (privatePush) "/private" else "/explore"
         val callId = data["callId"].orEmpty()

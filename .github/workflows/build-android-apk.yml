@@ -51,7 +51,7 @@ jobs:
           FIREBASE_ANDROID_JSON_B64: ${{ secrets.FIREBASE_ANDROID_JSON_B64 }}
           RELEASE_KEY_B64: ${{ secrets.NEXBOTS_RELEASE_KEYSTORE_B64 }}
           RELEASE_PASSWORD: ${{ secrets.NEXBOTS_RELEASE_PASSWORD }}
-          NX_BOOTSTRAP: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Bootstrap NEXBOTS build 14 release signing with encrypted recovery' }}
+
         shell: bash
         run: |
           set -euo pipefail
@@ -67,31 +67,10 @@ jobs:
             echo "NX_SIGNING_PATH=$KEY" >> "$GITHUB_ENV"
             echo "NX_SIGNING_PASSWORD=$RELEASE_PASSWORD" >> "$GITHUB_ENV"
             echo "NX_SIGNED=true" >> "$GITHUB_ENV"
-          elif [[ "$NX_BOOTSTRAP" == "true" ]]; then
-            umask 077
-            KEY="$RUNNER_TEMP/nexbots-release.p12"
-            PW="$(openssl rand -hex 32)"
-            echo "::add-mask::$PW"
-            keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass "$PW" -keypass "$PW" -alias nexbots -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=NEXBOTS, O=NEXBOTS" -noprompt
-            BACKUP="$RUNNER_TEMP/nexbots-encrypted-recovery"
-            mkdir -p "$BACKUP"
-            cp "$KEY" "$BACKUP/nexbots-release.p12"
-            printf '%s' "$PW" | openssl pkeyutl -encrypt -pubin -inkey recovery-public.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -out "$BACKUP/password.oaep"
-            echo "NX_SIGNING_PATH=$KEY" >> "$GITHUB_ENV"
-            echo "NX_SIGNING_PASSWORD=$PW" >> "$GITHUB_ENV"
-            echo "NX_SIGNED=true" >> "$GITHUB_ENV"
           else
             echo "::warning::Release signing secrets absent. Compile-only validation; no installable APK will be published."
             echo "NX_SIGNED=false" >> "$GITHUB_ENV"
           fi
-      - name: Upload encrypted signing recovery only
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Bootstrap NEXBOTS build 14 release signing with encrypted recovery' && env.NX_SIGNED == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: NEXBOTS-encrypted-signing-recovery
-          path: ${{ runner.temp }}/nexbots-encrypted-recovery/
-          if-no-files-found: ignore
-          retention-days: 30
       - name: Compile release
         run: gradle --no-daemon --stacktrace assembleRelease bundleRelease
       - name: Verify signed APK
@@ -115,6 +94,21 @@ jobs:
           path: android/release/
           if-no-files-found: error
           retention-days: 30
+      - name: Prepare unsigned package for offline owner signing
+        if: env.NX_SIGNED != 'true'
+        run: |
+          mkdir -p owner-signing
+          cp app/build/outputs/apk/release/app-release-unsigned.apk owner-signing/NEXBOTS-v2-unsigned.apk
+          TOOL="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          cp "$(dirname "$TOOL")/lib/apksigner.jar" owner-signing/
+          sha256sum owner-signing/NEXBOTS-v2-unsigned.apk > owner-signing/SHA256.txt
+      - name: Upload unsigned owner signing input (not for installation)
+        if: env.NX_SIGNED != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXBOTS-build15-unsigned-owner-signing
+          path: android/owner-signing/
+          retention-days: 7
       - name: Remove temporary signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/nexbots-release.p12"; rm -rf "$RUNNER_TEMP/nexbots-encrypted-recovery"
