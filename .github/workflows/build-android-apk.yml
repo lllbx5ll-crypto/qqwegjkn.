@@ -27,6 +27,8 @@ jobs:
   android-apk:
     needs: remove-exposed-signing-backup
     runs-on: ubuntu-latest
+    env:
+      NX_RELAY_HOST: ${{ vars.NEXBOTS_RELAY_HOST }}
     defaults:
       run:
         working-directory: android
@@ -78,6 +80,12 @@ jobs:
             echo "::warning::Release signing secrets absent. Compile-only validation; no installable APK will be published."
             echo "NX_SIGNED=false" >> "$GITHUB_ENV"
           fi
+      - name: Verify independent relay before release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NX_RELAY_HOST" =~ ^[a-z0-9-]+\.onrender\.com$ ]]
+          curl --fail --silent --show-error --max-time 90 "https://$NX_RELAY_HOST/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("service")=="NEXBOTS" and d.get("upstream")=="nexbots.pages.dev"'
       - name: Compile release
         run: gradle --no-daemon --stacktrace assembleRelease bundleRelease
       - name: Verify signed APK
@@ -113,7 +121,7 @@ jobs:
         if: env.NX_SIGNED != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: NEXBOTS-build18-unsigned-owner-signing
+          name: NEXBOTS-build19-unsigned-owner-signing
           path: android/owner-signing/
           retention-days: 7
       - name: Remove temporary signing material

@@ -64,6 +64,8 @@ import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.messaging.FirebaseMessaging
@@ -83,6 +85,10 @@ class MainActivity : FragmentActivity() {
     private var currentNotice: TextView? = null
     private var offlineMode = false
     private var renderedWebsite = false
+    private var routeProxy: NexbotsRouteProxy? = null
+    private var relayRetried = false
+    private var failedNavigation = false
+    private var lastReconnectAt = 0L
     private var lastPagePath = "/private"
     @Volatile private var forceBundledShell = false
     private var splash: LinearLayout? = null
@@ -187,12 +193,7 @@ class MainActivity : FragmentActivity() {
                 runOnUiThread {
                     if (::web.isInitialized) web.settings.cacheMode = WebSettings.LOAD_DEFAULT
                     // Keep the loaded shell coherent on reconnect; JS handles synchronization.
-                    if (::web.isInitialized && (offlineMode || forceBundledShell) && isNetworkAvailable()) {
-                        offlineMode = false
-                        forceBundledShell = false
-                        web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                        web.loadUrl(base + safePath(lastPagePath))
-                    }
+                    if (::web.isInitialized && (offlineMode || forceBundledShell) && isNetworkAvailable()) reconnectWebsite()
                 }
             }
         }
@@ -364,11 +365,12 @@ class MainActivity : FragmentActivity() {
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 cancelPendingMicrophone()
+                failedNavigation = false
                 super.onPageStarted(view, url, favicon)
             }
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                if (Uri.parse(url).host == domain) {
+                if (Uri.parse(url).host == domain && !failedNavigation) {
                     offlineMode = forceBundledShell || !isNetworkAvailable()
                     renderedWebsite = true
                     rememberPath(url)
@@ -377,17 +379,22 @@ class MainActivity : FragmentActivity() {
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && request.url.host == domain) {
-                    if (error.errorCode == ERROR_FAILED_SSL_HANDSHAKE) {
-                        showTopMessage("تعذّر تأمين الاتصال بالخادم. حاول مجددًا لاحقًا.")
-                    } else if (!forceBundledShell && !isNetworkAvailable()) {
-                        forceBundledShell = true
-                        offlineMode = true
-                        view.post { view.loadUrl(base + safePath(lastPagePath)) }
-                    } else if (!renderedWebsite && !forceBundledShell) {
-                        forceBundledShell = true
-                        offlineMode = true
-                        view.post { view.loadUrl(base + "/private") }
+                    failedNavigation = true
+                    if (forceBundledShell) return
+                    if (error.errorCode != ERROR_FAILED_SSL_HANDSHAKE && !relayRetried &&
+                        routeProxy?.relayAvailable == true && isNetworkAvailable()) {
+                        relayRetried = true
+                        routeProxy?.preferRelay = true
+                        view.post { if (!isFinishing && !isDestroyed) view.loadUrl(base + safePath(lastPagePath)) }
+                        return
                     }
+                    // Never bypass certificate errors. Use only the packaged, same-origin UI.
+                    forceBundledShell = true
+                    offlineMode = true
+                    lastReconnectAt = android.os.SystemClock.elapsedRealtime()
+                    showTopMessage(if (error.errorCode == ERROR_FAILED_SSL_HANDSHAKE)
+                        "تعذّر تأمين الاتصال بالخادم." else "تعذّر الاتصال مؤقتًا. سنعيد المحاولة عند فتح التطبيق.")
+                    view.post { if (!isFinishing && !isDestroyed) view.loadUrl(base + safePath(lastPagePath)) }
                 }
             }
         }
@@ -488,7 +495,7 @@ class MainActivity : FragmentActivity() {
         offlineMode = forceBundledShell
         web.settings.cacheMode = if (forceBundledShell) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_NO_CACHE
         // Online launches fetch the current website; packaged shell is offline fallback only.
-        web.loadUrl(base + lastPagePath)
+        configureRouteProxy { if (!isFinishing && !isDestroyed) web.loadUrl(base + lastPagePath) }
         try { connectivity.registerDefaultNetworkCallback(networkCallback) } catch (_: Exception) { /* WebView error handling is the fallback. */ }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_NOT_EXPORTED)
@@ -565,12 +572,42 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // The proxy affects only the canonical NEXBOTS HTTPS host, not other apps or Google.
+    private fun configureRouteProxy(start: () -> Unit) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)) {
+            start(); return
+        }
+        try {
+            val local = NexbotsRouteProxy(domain, getString(R.string.nx_relay_host))
+            routeProxy = local
+            val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:" + local.port)
+                .addBypassRule("https://" + domain + ":443").setReverseBypassEnabled(true).build()
+            ProxyController.getInstance().setProxyOverride(config, ContextCompat.getMainExecutor(this)) { start() }
+        } catch (_: Exception) {
+            routeProxy?.close()
+            routeProxy = null
+            start()
+        }
+    }
+
+    private fun reconnectWebsite() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastReconnectAt != 0L && now - lastReconnectAt < 10000L) return
+        lastReconnectAt = now
+        relayRetried = false
+        routeProxy?.preferRelay = false
+        forceBundledShell = false
+        offlineMode = false
+        web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        web.loadUrl(base + safePath(lastPagePath))
+    }
+
     private fun isNetworkAvailable(): Boolean {
         val net = connectivity.activeNetwork ?: return false
         val caps = connectivity.getNetworkCapabilities(net) ?: return false
         // INTERNET alone also exists on captive / disconnected networks.
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private val bundledStatic = setOf("/nexbots-flat.svg","/nexbots-logo.png","/nexbots-logo.webp","/gold-wordmark.svg","/gold-chat-ribbons.svg","/gold-voice-stage.svg","/gold-voice-wordmark.svg","/gold-arena-controller.svg","/gold-arena-categories.svg","/gold-profile-cover.svg","/arena-covers.webp","/manifest.webmanifest","/offline.html")
@@ -1070,12 +1107,7 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         if(lockOverlay!=null)handler.postDelayed({unlockDevice()},350)
         if (::web.isInitialized) {
-            if (forceBundledShell && isNetworkAvailable()) {
-                forceBundledShell = false
-                offlineMode = false
-                web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                web.loadUrl(base + safePath(lastPagePath))
-            }
+            if (forceBundledShell && isNetworkAvailable()) reconnectWebsite()
             emit("nexbots-native-resumed", JSONObject())
             sendPushToken()
         }
@@ -1087,6 +1119,11 @@ class MainActivity : FragmentActivity() {
         uploadResult?.onReceiveValue(null); uploadResult = null
         try { connectivity.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
         web.stopLoading()
+        if (routeProxy != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            try { ProxyController.getInstance().clearProxyOverride(ContextCompat.getMainExecutor(this)) {} } catch (_: Exception) {}
+        }
+        routeProxy?.close()
+        routeProxy = null
         web.loadUrl("about:blank")
         root.removeView(web)
         web.destroy()
