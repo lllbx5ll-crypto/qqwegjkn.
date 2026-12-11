@@ -1,0 +1,4 @@
+# NEXBOTS V19 independent transit
+Deploy this directory as a Render Node web service. Start command: npm start. Build command: npm install --ignore-scripts --no-audit --no-fund. Health check: /health. Use a service/plan approved by the owner. Do not create a paid instance without authorization.
+The service forwards only TLS ClientHello streams naming nexbots.pages.dev. No decryption or arbitrary target parameter. It serves a public backup download page and streams only the official release. This is an alternate network path, not a full duplicate backend.
+After deploying, verify HTTPS /health, a real TLS stream through /v1/nexbots, the backup download, login and posting on a device. Set NX_RELAY_HOST (CI variable NEXBOTS_RELAY_HOST) to the verified Render hostname before releasing. No key or authentication changes. Do not merge or publish until this is verified.

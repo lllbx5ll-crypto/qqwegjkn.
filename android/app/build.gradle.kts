@@ -10,8 +10,11 @@ android {
         applicationId = "dev.nexbots.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.0.18"
+        versionCode = 19
+        versionName = "2.0.19"
+        val relayHost = System.getenv("NX_RELAY_HOST").orEmpty()
+        require(relayHost.isEmpty() || Regex("[a-z0-9-]{1,63}\\.onrender\\.com").matches(relayHost)) { "Invalid relay host" }
+        resValue("string", "nx_relay_host", relayHost)
     }
     // A single TEST debug key keeps the Firebase SHA fingerprints stable between builds.
     // Never commit app/debug.keystore; keep it private. Release/Play needs its own key.
@@ -48,6 +51,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
