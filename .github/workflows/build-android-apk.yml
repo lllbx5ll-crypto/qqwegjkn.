@@ -45,7 +45,14 @@ jobs:
       - name: Bundle current production UI and icon
         run: |
           python3 -m pip install --quiet cairosvg
-          python3 bundle-shell.py
+          # A production Pages deployment and Android CI can start together.
+          # Only package the new shell, never a stale release.
+          for attempt in $(seq 1 12); do
+            if python3 bundle-shell.py; then exit 0; fi
+            echo "Production shell not ready (attempt $attempt)"
+            sleep 15
+          done
+          exit 1
       - name: Configure signing without exporting private key
         env:
           FIREBASE_ANDROID_JSON_B64: ${{ secrets.FIREBASE_ANDROID_JSON_B64 }}
