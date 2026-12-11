@@ -17,13 +17,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Verified HTTPS shares: profile and project links open NEXBOTS directly. -->
+            <!-- Verified HTTPS shares: profile and social links open NEXBOTS directly. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/u/"/>
-                <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/project/"/>
+                <data android:scheme="https" android:host="nexbots.pages.dev" android:path="/report-problem"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/c/"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/g/"/>
                 <data android:scheme="https" android:host="nexbots.pages.dev" android:pathPrefix="/private"/>
