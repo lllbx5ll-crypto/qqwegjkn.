@@ -1,9 +1,11 @@
 <resources>
-    <style name="NexbotsTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="NexbotsTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#994BF3</item>
-        <item name="android:statusBarColor">#130B2D</item>
-        <item name="android:navigationBarColor">#120B1F</item>
+        <item name="android:colorAccent">#D8B66F</item>
+        <item name="android:statusBarColor">#090A09</item>
+        <item name="android:navigationBarColor">#090A09</item>
+        <item name="android:windowBackground">#090A09</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

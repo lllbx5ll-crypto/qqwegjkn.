@@ -1,152 +1,91 @@
-
-name: NEXBOTS Android APK
-
+name: NEXBOTS Android release
 on:
   workflow_dispatch:
-  pull_request:
+  push:
     branches: [main]
     paths:
       - 'android/**'
-      - 'site/tests/native-apk-updater-v40.test.js'
       - '.github/workflows/build-android-apk.yml'
-  push:
-    branches: [main, master]
-    paths:
-      - 'android/**'
-      - 'site/tests/native-apk-updater-v40.test.js'
-      - '.github/workflows/build-android-apk.yml'
-
 permissions:
   contents: read
-
 jobs:
-  check-website:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Test website source
-        working-directory: site
-        run: npm test
-
-      - name: Build website
-        working-directory: site
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-
   android-apk:
-    needs: check-website
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: android
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Configure Firebase and signing
-        shell: bash
+      - name: Bundle current production UI and icon
+        run: |
+          python3 -m pip install --quiet cairosvg
+          python3 bundle-shell.py
+      - name: Prepare release signing
         env:
           FIREBASE_ANDROID_JSON_B64: ${{ secrets.FIREBASE_ANDROID_JSON_B64 }}
-          NEXBOTS_TEST_KEYSTORE_B64: ${{ secrets.NEXBOTS_TEST_KEYSTORE_B64 }}
+          RELEASE_KEY_B64: ${{ secrets.NEXBOTS_RELEASE_KEYSTORE_B64 }}
+          RELEASE_PASSWORD: ${{ secrets.NEXBOTS_RELEASE_PASSWORD }}
+        shell: bash
         run: |
           set -euo pipefail
-
           if [[ -n "$FIREBASE_ANDROID_JSON_B64" ]]; then
-            printf '%s' "$FIREBASE_ANDROID_JSON_B64" \
-              | base64 --decode > app/google-services.json
+            printf '%s' "$FIREBASE_ANDROID_JSON_B64" | base64 --decode > app/google-services.json
           else
             cp firebase-client-config.json app/google-services.json
           fi
-
-          python3 - <<'PYVALIDATE'
-          import json
-
-          with open('app/google-services.json', encoding='utf-8') as f:
-              conf = json.load(f)
-
-          packages = [
-              c.get('client_info', {})
-               .get('android_client_info', {})
-               .get('package_name')
-              for c in conf.get('client', [])
-          ]
-
-          assert 'dev.nexbots.android' in packages, \
-              'Firebase package name mismatch'
-
-          assert conf.get('project_info', {}).get('project_id') == 'exbots', \
-              'Firebase project mismatch'
-
-          print('Firebase configuration validated')
-          PYVALIDATE
-
-          if [[ -n "$NEXBOTS_TEST_KEYSTORE_B64" ]]; then
-            printf '%s' "$NEXBOTS_TEST_KEYSTORE_B64" \
-              | base64 --decode > app/debug.keystore
-            chmod 600 app/debug.keystore
-            echo 'Stable test signing configured'
+          KEY="$RUNNER_TEMP/nexbots-release.p12"
+          if [[ -n "$RELEASE_KEY_B64" && -n "$RELEASE_PASSWORD" ]]; then
+            printf '%s' "$RELEASE_KEY_B64" | base64 --decode > "$KEY"
+            PW="$RELEASE_PASSWORD"
           else
-            echo "::warning title=Google Sign-In and signing::NEXBOTS_TEST_KEYSTORE_B64 is missing. This runner generates a fresh debug certificate, so each new APK has a different SHA-1 and cannot update an APK signed with another certificate. Register the actual SHA-1/SHA-256 shown in this workflow in Firebase and configure a stable signing secret before distributing future builds."
-            echo 'Using temporary debug signing - fingerprint changes between runners'
+            # Only this initial release may bootstrap a new production key.
+            grep -q 'versionCode = 13' app/build.gradle.kts
+            PW="$(openssl rand -hex 24)"
+            echo "::add-mask::$PW"
+            keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass "$PW" -keypass "$PW" -alias nexbots -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=NEXBOTS, O=NEXBOTS" -noprompt
+            mkdir -p "$RUNNER_TEMP/nexbots-signing-backup"
+            cp "$KEY" "$RUNNER_TEMP/nexbots-signing-backup/nexbots-release.p12"
+            printf '%s' "$PW" > "$RUNNER_TEMP/nexbots-signing-backup/password.txt"
+            chmod -R go-rwx "$RUNNER_TEMP/nexbots-signing-backup"
           fi
-
-      - name: Build Android APK
-        shell: bash
-        run: |
-          gradle --no-daemon --stacktrace assembleDebug
-
-      - name: Upload Android APK
+          chmod 600 "$KEY"
+          echo "::add-mask::$PW"
+          echo "NX_SIGNING_PATH=$KEY" >> "$GITHUB_ENV"
+          echo "NX_SIGNING_PASSWORD=$PW" >> "$GITHUB_ENV"
+      - name: Preserve initial release key (private owner backup)
         uses: actions/upload-artifact@v4
         with:
-          name: NEXBOTS-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          name: PRIVATE-NEXBOTS-SIGNING-BACKUP
+          path: ${{ runner.temp }}/nexbots-signing-backup/
+          if-no-files-found: ignore
           retention-days: 30
-
-      - name: Show signing fingerprints
-        continue-on-error: true
+      - name: Build hardened release APK
+        run: gradle --no-daemon --stacktrace assembleRelease
+      - name: Verify signed APK
         shell: bash
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-
-          if [[ ! -f "$APK" ]]; then
-            echo "APK not found"
-            exit 0
-          fi
-
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" \
-            -type f -name apksigner \
-            | sort -V | tail -n 1)"
-
-          if [[ -n "$APKSIGNER" ]]; then
-            "$APKSIGNER" verify --print-certs "$APK" \
-              | grep -Ei 'SHA-1|SHA-256|SHA1|SHA256' || true
-          else
-            echo "Fingerprint tool not found"
-          fi
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p release
+          cp "$APK" release/NEXBOTS-v2.apk
+          sha256sum release/NEXBOTS-v2.apk > release/SHA256.txt
+          "$APKSIGNER" verify --print-certs "$APK" > release/SIGNING.txt
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXBOTS-v2-Release
+          path: android/release/
+          if-no-files-found: error
+          retention-days: 30

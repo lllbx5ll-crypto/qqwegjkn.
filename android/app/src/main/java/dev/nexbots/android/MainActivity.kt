@@ -38,6 +38,10 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.widget.LinearLayout
+import android.widget.ImageView
+import androidx.activity.result.PickVisualMediaRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -74,7 +78,19 @@ class MainActivity : ComponentActivity() {
     private var currentNotice: TextView? = null
     private var offlineMode = false
     private var renderedWebsite = false
-    private var lastPagePath = "/"
+    private var lastPagePath = "/private"
+    @Volatile private var forceBundledShell = false
+    private var splash: LinearLayout? = null
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val cb = uploadResult; uploadResult = null
+        if (uri != null) { try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
+        cb?.onReceiveValue(uri?.let { arrayOf(it) })
+    }
+    private val multiPhotoPicker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        val cb = uploadResult; uploadResult = null
+        uris.forEach { try { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
+        cb?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
     private var pendingCallAction: JSONObject? = null
     private val connectivity by lazy { getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -90,6 +106,7 @@ class MainActivity : ComponentActivity() {
             if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                 runOnUiThread {
                     if (::web.isInitialized) web.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    forceBundledShell = false
                     if (::web.isInitialized && offlineMode) {
                         offlineMode = false
                         web.loadUrl(base + lastPagePath)
@@ -201,13 +218,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannels()
-        root = FrameLayout(this)
-        web = WebView(this)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(9,10,9)) }
+        web = WebView(this).apply { setBackgroundColor(Color.rgb(9,10,9)); overScrollMode = android.view.View.OVER_SCROLL_NEVER }
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            allowFileAccess = true // Required to display our packaged android_asset offline.html
+            allowFileAccess = false // Packaged assets are streamed via the HTTPS-origin interceptor.
             allowFileAccessFromFileURLs = false
             allowUniversalAccessFromFileURLs = false
             allowContentAccess = true
@@ -241,6 +258,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.method != "GET" || request.url.scheme != "https" || request.url.host != domain || request.url.port !in listOf(-1,443)) return null
+                val path = request.url.encodedPath ?: "/"
+                if (path.contains("..") || path.contains("%") || path.startsWith("/api/")) return null
+                val bundled = if (request.isForMainFrame && (forceBundledShell || !isNetworkAvailable())) "index.html" else if (path.startsWith("/assets/") || path in bundledStatic) path.removePrefix("/") else return null
+                if (!request.isForMainFrame && !forceBundledShell && isNetworkAvailable()) return null
+                return packagedResponse(bundled)
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 if (uri.scheme == "https" && uri.host == domain) return false
@@ -268,9 +293,12 @@ class MainActivity : ComponentActivity() {
                 if (request.isForMainFrame && request.url.host == domain) {
                     if (error.errorCode == ERROR_FAILED_SSL_HANDSHAKE) {
                         showTopMessage("تعذّر تأمين الاتصال بالخادم. حاول مجددًا لاحقًا.")
-                    } else if (!renderedWebsite) {
-                        // No previously rendered NEXBOTS page: show branded fallback.
-                        showOffline()
+                    } else if (!forceBundledShell && !isNetworkAvailable()) {
+                        forceBundledShell = true
+                        view.post { view.loadUrl(base + safePath(lastPagePath)) }
+                    } else if (!renderedWebsite && !forceBundledShell) {
+                        forceBundledShell = true
+                        view.post { view.loadUrl(base + "/private") }
                     }
                 }
             }
@@ -301,6 +329,17 @@ class MainActivity : ComponentActivity() {
                 if (params == null || callback == null) return false
                 uploadResult?.onReceiveValue(null)
                 uploadResult = callback
+                val accept = params.acceptTypes.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                val onlyMedia = accept.isNotEmpty() && accept.all { it.startsWith("image/") || it.startsWith("video/") || it in listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov", ".webm") }
+                if (onlyMedia) {
+                    val hasImage = accept.any { it.startsWith("image/") || it in listOf(".jpg", ".jpeg", ".png", ".webp", ".gif") }
+                    val hasVideo = accept.any { it.startsWith("video/") || it in listOf(".mp4", ".mov", ".webm") }
+                    val kind = if (hasImage && hasVideo) ActivityResultContracts.PickVisualMedia.ImageAndVideo else if (hasVideo) ActivityResultContracts.PickVisualMedia.VideoOnly else ActivityResultContracts.PickVisualMedia.ImageOnly
+                    try {
+                        if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) multiPhotoPicker.launch(PickVisualMediaRequest(kind)) else photoPicker.launch(PickVisualMediaRequest(kind))
+                        return true
+                    } catch (_: Exception) { /* Old devices may fall back to their system document picker. */ }
+                }
                 // ACTION_OPEN_DOCUMENT returns durable SAF content:// grants,
                 // unlike ACTION_GET_CONTENT used by some default WebView choosers.
                 // Preserve MIME filters and multiple-selection support.
@@ -353,10 +392,10 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
-        val remembered = getSharedPreferences("nexbots_android", MODE_PRIVATE)
-            .getString("last_page_path", "/")
+        showWelcome()
         captureNotificationCallAction(intent)
-        lastPagePath = pathFromIntent(intent) ?: safePath(remembered)
+        lastPagePath = pathFromIntent(intent) ?: "/private"
+        forceBundledShell = !isNetworkAvailable()
         web.settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT
                                  else WebSettings.LOAD_CACHE_ELSE_NETWORK
         // Prefer the real cached app shell on cold offline launches.
@@ -433,11 +472,28 @@ class MainActivity : ComponentActivity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
+    private val bundledStatic = setOf("/nexbots-flat.svg","/nexbots-logo.png","/nexbots-logo.webp","/gold-wordmark.svg","/gold-chat-ribbons.svg","/gold-voice-stage.svg","/gold-voice-wordmark.svg","/gold-arena-controller.svg","/gold-arena-categories.svg","/gold-profile-cover.svg","/arena-covers.webp","/manifest.webmanifest","/offline.html")
+    private fun packagedResponse(path: String): WebResourceResponse? {
+        if (!path.matches(Regex("[A-Za-z0-9_./-]{1,240}")) || path.contains("..")) return null
+        val mime = when (path.substringAfterLast('.')) { "html" -> "text/html"; "js","mjs" -> "application/javascript"; "css" -> "text/css"; "svg" -> "image/svg+xml"; "png" -> "image/png"; "webp" -> "image/webp"; "woff2" -> "font/woff2"; "woff" -> "font/woff"; "json","webmanifest" -> "application/json"; else -> "application/octet-stream" }
+        return try { WebResourceResponse(mime, if (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("svg")) "UTF-8" else null, 200, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"), assets.open("site-shell/" + path)) } catch (_: Exception) { null }
+    }
+    private fun showWelcome() {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(Color.rgb(9,10,9)) }
+        val image = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); contentDescription = "NEXBOTS" }
+        panel.addView(image, LinearLayout.LayoutParams(dp(104),dp(104)))
+        val title = TextView(this).apply { text = "NEXBOTS"; textSize = 30f; letterSpacing = .12f; gravity = Gravity.CENTER; setTextColor(Color.rgb(225,190,119)); setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD); setPadding(0,dp(20),0,0) }
+        panel.addView(title)
+        panel.addView(TextView(this).apply { text = "THE NEXT GENERATION"; textSize = 11f; letterSpacing = .2f; setTextColor(Color.rgb(177,166,143)); gravity = Gravity.CENTER; setPadding(0,dp(8),0,0) })
+        root.addView(panel, FrameLayout.LayoutParams(-1,-1)); splash = panel
+        handler.postDelayed({ if(splash === panel) { root.removeView(panel); splash = null } },3000)
+    }
     private fun showOffline() {
         if (!::web.isInitialized || isFinishing) return
         offlineMode = true
         val requested = if (lastPagePath in setOf("/", "/explore", "/chat", "/private", "/account")) lastPagePath else "/"
-        web.loadUrl("file:///android_asset/offline.html?path=" + Uri.encode(requested))
+        forceBundledShell = true
+        web.loadUrl(base + if (requested == "/") "/private" else requested)
     }
 
     private fun showTopMessage(message: String) {
@@ -451,21 +507,21 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             setPadding(dp(19), dp(15), dp(19), dp(15))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(46, 24, 69))
+                setColor(Color.rgb(31, 29, 24))
                 cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.rgb(163, 103, 229))
+                setStroke(dp(1), Color.rgb(177, 145, 83))
             }
             elevation = dp(14).toFloat()
         }
-        val params = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-            setMargins(dp(14), dp(14), dp(14), 0)
+        val params = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(14), 0, dp(14), dp(88))
         }
         root.addView(banner, params)
         currentNotice = banner
         handler.postDelayed({ if (::root.isInitialized && currentNotice === banner) {
             root.removeView(banner)
             currentNotice = null
-        } }, 4000)
+        } }, 2800)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()

@@ -10,12 +10,21 @@ android {
         applicationId = "dev.nexbots.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
+        versionCode = 13
         versionName = "2"
     }
     // A single TEST debug key keeps the Firebase SHA fingerprints stable between builds.
     // Never commit app/debug.keystore; keep it private. Release/Play needs its own key.
     signingConfigs {
+        create("production") {
+            val keyPath = System.getenv("NX_SIGNING_PATH")
+            if (!keyPath.isNullOrBlank()) {
+                storeFile = file(keyPath)
+                storePassword = System.getenv("NX_SIGNING_PASSWORD")
+                keyAlias = "nexbots"
+                keyPassword = System.getenv("NX_SIGNING_PASSWORD")
+            }
+        }
         getByName("debug") {
             val testKey = file("debug.keystore")
             if (testKey.exists()) {
@@ -28,6 +37,8 @@ android {
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("production")
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
